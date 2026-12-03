@@ -5,13 +5,17 @@
  *       물 밖으로 떨어지면 floor(바닥에 굴러 있다 사라짐)
  */
 import * as THREE from 'three';
+import { makeShapedBomb } from './bomb-shapes.js?v=60';
 
+// 크리스마스 배스밤 6종 — 모양은 bomb-shapes.js, 색은 물에 풀릴 때 번지는 물감 (사진 참고)
+//   shell: 겉색(부스러기 · 칩 아이콘) · speck: 가루 알갱이 · dye: 물에 번지는 색 차례 · glitter: 반짝이 (없으면 물감색)
 export const BOMB_PRESETS = [
-  { id: 'rose',     name: '로즈',     shell: '#f6b3c2', speck: '#ffffff', dye: ['#ff4f86', '#ffb0c8', '#ff7aa8'] },
-  { id: 'lavender', name: '라벤더',   shell: '#cdbcf2', speck: '#8a6ad6', dye: ['#9361ff', '#d9baff', '#6b55e0'] },
-  { id: 'ocean',    name: '민트 오션', shell: '#a6e8dc', speck: '#3a9fd6', dye: ['#1fc3d9', '#86f2c8', '#1f74d8'] },
-  { id: 'sunset',   name: '선셋 골드', shell: '#ffd394', speck: '#ff7a45', dye: ['#ffad24', '#ff5f3a', '#ffd965'] },
-  { id: 'galaxy',   name: '갤럭시',   shell: '#7464dd', speck: '#ffe08a', dye: ['#5a35ff', '#ff4fd2', '#24c2ff', '#ffd45e'] },
+  { id: 'tree',        name: '크리스마스 트리', icon: '🎄', shell: '#7cc462', speck: '#b8692c', dye: ['#4fb32a', '#b8db3a', '#2e9a3a', '#8fd84a'], glitter: '#d08a3c' },
+  { id: 'santa',       name: '산타',           icon: '🎅', shell: '#f2949c', speck: '#ffffff', dye: ['#ff5fa8', '#ffa24a', '#ffd36a', '#ff7f9a'] },
+  { id: 'gingerbread', name: '진저브레드',     icon: '🍪', shell: '#eda22a', speck: '#8a4a1c', dye: ['#f2a514', '#ffcf3a', '#e07a12'], glitter: '#ffb84a' },
+  { id: 'snowflake',   name: '눈꽃',           icon: '❄️', shell: '#eef6f6', speck: '#9fd8ee', dye: ['#2fa8ec', '#e8f6ff', '#7fd4f5', '#1f7fd8'] },
+  { id: 'starry',      name: '별밤',           icon: '⭐', shell: '#6f78e6', speck: '#e8e8ff', dye: ['#5a5af0', '#3fa0ff', '#ff6fc8', '#b090ff'], glitter: '#e8ecff' },
+  { id: 'snowman',     name: '눈사람',         icon: '⛄', shell: '#f4f2ec', speck: '#ffffff', dye: ['#2f5cff', '#18c0e0', '#3cd070', '#ffd23a', '#ff4f7a', '#b04fff'] },
 ];
 
 export const BOMB = {
@@ -33,45 +37,28 @@ function makeBombMaterial(preset) {
     Object.assign(sh.uniforms, m.userData.u);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLP;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLP = position;');
+      .replace('#include <common>', '#include <common>\nattribute float shine; varying float vShine;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLP = position; vShine = shine;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vLP;\nuniform float uDis, uFizz;\nuniform vec3 uEdge, uSpeck;\n${N3}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vLP; varying float vShine;\nuniform float uDis, uFizz;\nuniform vec3 uEdge, uSpeck;\n${N3}`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         float dn = vn3(vLP * 95.0) * 0.55 + vn3(vLP * 32.0) * 0.45;
         if (dn < uDis) discard;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float gr = vn3(vLP * 420.0);
         diffuseColor.rgb *= 0.9 + 0.16 * gr;                                   // 가루 결
-        diffuseColor.rgb = mix(diffuseColor.rgb, uSpeck, smoothstep(0.80, 0.86, vn3(vLP * 520.0 + 3.0)));   // 알갱이
+        diffuseColor.rgb = mix(diffuseColor.rgb, uSpeck, smoothstep(0.80, 0.86, vn3(vLP * 520.0 + 3.0)) * (1.0 - vShine));   // 알갱이
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), smoothstep(0.88, 0.92, vn3(vLP * 700.0 + 11.0)) * 0.6);`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        `);
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.32 + 0.2 * gr, vShine);`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        metalnessFactor = vShine * 0.85;`);
   };
   m.customProgramCacheKey = () => 'bathbomb';
   return m;
 }
 
-function makeBombGeometry(preset, seed) {
-  const g = new THREE.IcosahedronGeometry(BOMB.radius, 5);
-  const pos = g.attributes.position, v = new THREE.Vector3();
-  const shell = new THREE.Color(preset.shell), speck = new THREE.Color(preset.speck), col = new Float32Array(pos.count * 3);
-  let s = seed * 9301 + 49297; const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
-  const ph = [rnd() * 6, rnd() * 6, rnd() * 6];
-  const c = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i).normalize();
-    // 손으로 뭉친 듯 살짝 울퉁불퉁 + 가운데 이음선 (틀 두 쪽을 붙인 자국)
-    const bump = 0.035 * Math.sin(v.x * 7 + ph[0]) * Math.sin(v.y * 6 + ph[1]) * Math.sin(v.z * 8 + ph[2]) + 0.012 * Math.sin(v.x * 23 + v.z * 19);
-    const seam = -0.025 * Math.exp(-((v.y / 0.05) ** 2));
-    v.multiplyScalar(BOMB.radius * (1 + bump + seam));
-    pos.setXYZ(i, v.x, v.y, v.z);
-    c.copy(shell).multiplyScalar(0.97 + 0.04 * Math.sin(v.y * 9 + ph[0]));
-    col.set([c.r, c.g, c.b], i * 3);
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  g.computeVertexNormals();
-  return g;
-}
+function makeBombGeometry(preset, seed) { return makeShapedBomb(preset.id, seed); }
 
 // ---------------------------------------------------------------- 소리 (Web Audio 로 바로 만듦)
 export class BasinAudio {
@@ -140,13 +127,16 @@ export class BathBombs {
   /** 새 배스밤. holder 가 있으면 그 물체를 따라다님 (손·컨트롤러) */
   spawn(preset, pos, { holder = null, vel = null } = {}) {
     const mesh = new THREE.Mesh(makeBombGeometry(preset, this._seed++), makeBombMaterial(preset));
-    mesh.position.copy(pos); mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+    mesh.position.copy(pos);
+    if (holder) mesh.rotation.set(1.1, 0, 0); else mesh.rotation.set((Math.random() - 0.5) * 0.8, Math.random() * 6, (Math.random() - 0.5) * 0.8);
     mesh.castShadow = true;
     this.scene.add(mesh);
     const b = {
       mesh, preset, holder, state: holder ? 'held' : 'fall',
       vel: vel ? vel.clone() : new THREE.Vector3(), prog: 0, t: 0, spin: (Math.random() < 0.5 ? -1 : 1),
       dye: preset.dye.map((c) => new THREE.Color(c)), hist: [], wander: new THREE.Vector2(),
+      tumble: new THREE.Vector2((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 2),   // 떨어지며 살짝 기우뚱
+      glitter: preset.glitter ? new THREE.Color(preset.glitter) : null,
     };
     b.avg = b.dye.reduce((a, c) => a.add(c), new THREE.Color(0, 0, 0)).multiplyScalar(1 / b.dye.length);
     this.list.push(b);
@@ -203,12 +193,12 @@ export class BathBombs {
       if (b.state === 'held') {
         b.holder.getWorldPosition(m.position);
         b.hist.push({ t: this.time, p: m.position.clone() }); while (b.hist.length > 6) b.hist.shift();
-        m.rotation.y += dt * 0.6;
+        m.rotation.y += dt * 0.6; m.rotation.x += (1.1 - m.rotation.x) * Math.min(1, dt * 4);
         continue;
       }
       if (b.state === 'fall') {
         b.vel.y -= 9.8 * dt; m.position.addScaledVector(b.vel, dt);
-        m.rotation.x += dt * 3; m.rotation.z += dt * 2;
+        m.rotation.x += dt * b.tumble.x; m.rotation.z += dt * b.tumble.y;
         let nearBasin = false, hit = null;
         for (const pl of this.pools) {
           if (!pl.sim.isInside(m.position.x, m.position.z, -0.05)) continue;
@@ -242,7 +232,7 @@ export class BathBombs {
       b.vel.x *= Math.exp(-0.9 * dt); b.vel.z *= Math.exp(-0.9 * dt);
       p.addScaledVector(b.vel, dt);
       this._keepInside(b, r);
-      b.spinV = (b.spinV ?? 0) * Math.exp(-1.5 * dt); m.rotation.y += b.spin * dt * (0.08 + 0.12 * rate) + b.spinV * dt; m.rotation.x = 0.06 * Math.sin(b.t * 0.9); m.rotation.z = 0.06 * Math.cos(b.t * 0.7);
+      b.spinV = (b.spinV ?? 0) * Math.exp(-1.5 * dt); m.rotation.y += b.spin * dt * (0.08 + 0.12 * rate) + b.spinV * dt; const ke = Math.min(1, dt * 2.5); m.rotation.x += (0.06 * Math.sin(b.t * 0.9) - m.rotation.x) * ke; m.rotation.z += (0.06 * Math.cos(b.t * 0.7) - m.rotation.z) * ke;
 
       // 물에 풀기: 소용돌이 없이 잔잔하게 바깥으로 번짐. 색은 시간 따라 바뀌어 동심원 띠 → 천천히 일렁여 마블 무늬
       const u = sim.toUv(p.x, p.z, _u), ru = sim.len(r), f = dt * 60;
@@ -281,11 +271,11 @@ export class BathBombs {
         fx.bubbles.spawn(p.x + Math.cos(a) * r * 0.9, p.y + r * 0.2, p.z + Math.sin(a) * r * 0.9, Math.cos(a) * 0.02, 0.02, Math.sin(a) * 0.02,
           { color: [cc.r, cc.g, cc.b], size: 0.0025 + Math.random() * 0.002, life: 1.2, kind: 1, grav: 0.4, drag: 2, floorY: Y - 0.004 });
       }
-      if (Math.random() < rate * dt * 0.7) {
-        const c = b.dye[Math.floor(Math.random() * b.dye.length)];
+      if (Math.random() < rate * dt * (b.glitter ? 2.2 : 0.7)) {
+        const c = b.glitter && Math.random() < 0.7 ? b.glitter : b.dye[Math.floor(Math.random() * b.dye.length)];
         fx.sparks.spawn(p.x + (Math.random() - 0.5) * r, Y + 0.01, p.z + (Math.random() - 0.5) * r,
           (Math.random() - 0.5) * 0.015, 0.03 + Math.random() * 0.04, (Math.random() - 0.5) * 0.015,
-          { color: [0.55 + c.r * 0.15, 0.48 + c.g * 0.15, 0.36 + c.b * 0.15], size: 0.003 + Math.random() * 0.003, life: 2 + Math.random() * 2.5, kind: 2 });
+          { color: c === b.glitter ? [c.r * 0.8, c.g * 0.8, c.b * 0.8] : [0.55 + c.r * 0.15, 0.48 + c.g * 0.15, 0.36 + c.b * 0.15], size: 0.003 + Math.random() * (c === b.glitter ? 0.002 : 0.003), life: 2 + Math.random() * 2.5, kind: 2 });
       }
       if (this.light) { this.light.color.lerp(b.avg, 0.05); }
       if (b.prog >= 1) { this._remove(b); this.list.splice(i, 1); }
@@ -304,6 +294,7 @@ export class BathBombs {
     // 물 안으로 끌어들임
     this._keepInside(b, BOMB.radius, 0.03);
     const speed = Math.min(4, Math.abs(b.vel.y) + 0.5);
+    const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)); m.rotation.x = wrap(m.rotation.x); m.rotation.z = wrap(m.rotation.z);
     b.state = 'float'; b.t = 0; b.vel.set(b.vel.x * 0.25, -speed * 0.15, b.vel.z * 0.25);
     const u = sim.toUv(m.position.x, m.position.z, _u), ru = sim.len(BOMB.radius);
     sim.addWave(u.x, u.y, ru * 1.6, -0.05 * Math.min(1.5, speed / 2));

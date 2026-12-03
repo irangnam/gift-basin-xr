@@ -5,7 +5,7 @@
  *  2) 흐름   : 2D 유체 (반-라그랑주 이류 + 소용돌이 강화 + 압력 투영) — 배스밤 색이 소용돌이치며 번지는 바탕
  *  3) 물감   : 흐름을 따라 옮겨지는 색 (rgb = 색 × 농도, a = 거품)
  *
- * 좌표: 시뮬레이션 uv 정사각형이 수반 원 (중심 c, 반지름 R) 을 덮음.
+ * 좌표: 시뮬레이션 uv 사각형이 수반 원 (중심 c, 반지름 R) 또는 직사각 수반 (반폭 hx · hz) 을 덮음.
  *   u = (x - cx) / 2R + 0.5,  v = (z - cz) / 2R + 0.5   (월드 x, z)
  *   벽(뒤쪽, z 작은 쪽) 은 v < wallV 로 막힘.
  * 외부에서 주는 속도 단위는 uv/초 (내부에서 격자 칸/초로 바꿈).
@@ -31,8 +31,15 @@ const COMMON = /* glsl */`
 precision highp float;
 varying vec2 vUv;
 uniform float uWallV, uOctA, uHole;   // uOctA: 팔각 면까지 거리(반지름 비율, 0 이면 원), uHole: 가운데 구멍 반지름(비율)
+uniform vec3 uRect;                   // 직사각 수반: x = 1 이면 켬, y = 세로/가로 비 (hz/hx), z = 모서리 둥글기 (hx 비율)
 float edgeDist(vec2 uv) {             // 경계까지 거리 (p 단위, 안쪽 +)
-  vec2 p = uv * 2.0 - 1.0; float l = length(p);
+  vec2 p = uv * 2.0 - 1.0;
+  if (uRect.x > 0.5) {                // 직사각: 둥근 모서리 상자 (가로 반폭 = 1)
+    vec2 b = vec2(1.0, uRect.y) * 0.992 - uRect.z;
+    vec2 q = abs(p * vec2(1.0, uRect.y)) - b;
+    return uRect.z - (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0));
+  }
+  float l = length(p);
   float d;
   if (uOctA > 0.0) { float a = mod(atan(p.y, p.x) + 0.392699, 0.785398) - 0.392699; d = uOctA * 0.992 - l * cos(a); }
   else d = 0.992 - l;
@@ -51,7 +58,7 @@ void main() {
   vec4 c = texture2D(uSrc, vUv);
   for (int i = 0; i < ${MAX_SPLATS}; i++) {
     if (i >= uN) break;
-    vec2 d = vUv - uP[i].xy;
+    vec2 d = (vUv - uP[i].xy) * vec2(1.0, uRect.y > 0.0 ? uRect.y : 1.0);   // 직사각: 세로 uv 를 가로 단위로
     float g = exp(-dot(d, d) / (uP[i].z * uP[i].z));
     if (uP[i].w > 0.5) {
       vec2 dir = d / (length(d) + 1e-4);
@@ -168,14 +175,14 @@ void main() {
   gl_FragColor = vec4(nh, h, 0.0, 1.0) * inside(vUv);
 }`;
 
-function rt(size, filter = THREE.LinearFilter) {
-  return new THREE.WebGLRenderTarget(size, size, {
+function rt(size, filter = THREE.LinearFilter, h = size) {
+  return new THREE.WebGLRenderTarget(size, h, {
     type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, stencilBuffer: false,
     minFilter: filter, magFilter: filter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping,
   });
 }
 class Double {
-  constructor(size) { this.size = size; this.read = rt(size); this.write = rt(size); this.texel = new THREE.Vector2(1 / size, 1 / size); }
+  constructor(size, h = size) { this.size = size; this.h = h; this.read = rt(size, undefined, h); this.write = rt(size, undefined, h); this.texel = new THREE.Vector2(1 / size, 1 / h); }
   swap() { const t = this.read; this.read = this.write; this.write = t; }
   dispose() { this.read.dispose(); this.write.dispose(); }
 }
@@ -187,7 +194,12 @@ export class BasinSim {
    */
   constructor(renderer, o) {
     this.renderer = renderer;
-    this.center = o.center.clone(); this.radius = o.radius; this.wallZ = o.wallZ;
+    this.center = o.center.clone(); this.wallZ = o.wallZ ?? o.center.z - 10;
+    // 직사각 수반 (rect: {hx, hz, r} m) — 시뮬레이션 칸은 정사각 그대로, 텍스처를 가로로 길게
+    this.rect = o.rect ?? null;
+    this.hx = this.rect ? this.rect.hx : o.radius; this.hz = this.rect ? this.rect.hz : o.radius;
+    this.radius = this.rect ? Math.max(this.hx, this.hz) : o.radius;
+    this.aspect = this.hz / this.hx;
     this.params = {
       velDiss: 1.2,        // 흐름이 잦아드는 빠르기
       dyeDiss: 0.025,       // 물감이 옅어지는 빠르기 (작을수록 오래 남음)
@@ -200,7 +212,8 @@ export class BasinSim {
     // 팔각(octApothem: 중심~면 거리 m) · 가운데 구멍(hole: m). radius 는 바깥 꼭짓점까지
     this.octApothem = o.octApothem ?? 0; this.holeR = o.hole ?? 0;
     this.octA = this.octApothem / this.radius; this.hole = this.holeR / this.radius;
-    this.wallV = (this.wallZ - this.center.z) / (2 * this.radius) + 0.5 + 0.004;
+    this.wallV = (this.wallZ - this.center.z) / (2 * this.hz) + 0.5 + 0.004;
+    this.rectU = new THREE.Vector3(this.rect ? 1 : 0, this.rect ? this.aspect : 0, this.rect ? (this.rect.r ?? 0.008) / this.hx : 0);
     this._queues = { vel: [], dye: [], wave: [] };
 
     this.scene = new THREE.Scene();
@@ -211,7 +224,7 @@ export class BasinSim {
 
     const mk = (frag, uniforms) => new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: frag, depthTest: false, depthWrite: false,
-      uniforms: { uWallV: { value: this.wallV }, uOctA: { value: this.octA }, uHole: { value: this.hole }, ...uniforms },
+      uniforms: { uWallV: { value: this.wallV }, uOctA: { value: this.octA }, uHole: { value: this.hole }, uRect: { value: this.rectU }, ...uniforms },
     });
     this.m = {
       splat: mk(SPLAT, { uSrc: { value: null }, uN: { value: 0 }, uP: { value: Array.from({ length: MAX_SPLATS }, () => new THREE.Vector4()) },
@@ -234,9 +247,11 @@ export class BasinSim {
     this.iters = Q.iters;
     for (const k of ['vel', 'dye', 'wave', 'press']) this[k]?.dispose();
     this.curlRT?.dispose(); this.divRT?.dispose();
-    this.vel = new Double(Q.vel); this.press = new Double(Q.vel);
-    this.dye = new Double(Q.dye); this.wave = new Double(Q.wave);
-    this.curlRT = rt(Q.vel); this.divRT = rt(Q.vel);
+    // 직사각: 긴 변(가로)을 품질 해상도의 1.25배로, 세로는 비율대로 (칸이 정사각이 되게)
+    const k = this.rect ? 1.25 : 1, H = (n) => Math.max(8, Math.round(n * k * this.aspect)), W = (n) => Math.round(n * k);
+    this.vel = new Double(W(Q.vel), H(Q.vel)); this.press = new Double(W(Q.vel), H(Q.vel));
+    this.dye = new Double(W(Q.dye), H(Q.dye)); this.wave = new Double(W(Q.wave), H(Q.wave));
+    this.curlRT = rt(W(Q.vel), undefined, H(Q.vel)); this.divRT = rt(W(Q.vel), undefined, H(Q.vel));
     this.clear();
   }
 
@@ -253,7 +268,7 @@ export class BasinSim {
 
   // ---------------------------------------------------------------- 좌표
   toUv(x, z, out = new THREE.Vector2()) {
-    return out.set((x - this.center.x) / (2 * this.radius) + 0.5, (z - this.center.z) / (2 * this.radius) + 0.5);
+    return out.set((x - this.center.x) / (2 * this.hx) + 0.5, (z - this.center.z) / (2 * this.hz) + 0.5);
   }
   /** 월드 x,z 가 수면 안인지 (margin m 만큼 안쪽) */
   isInside(x, z, margin = 0) { return this.edge(x, z).sd > margin; }
@@ -261,6 +276,12 @@ export class BasinSim {
   edge(x, z) {
     const dx = x - this.center.x, dz = z - this.center.z, l = Math.hypot(dx, dz) || 1e-6;
     let sd, nx, nz;
+    if (this.rect) {                                   // 직사각 (둥근 모서리)
+      const r = this.rect.r ?? 0.008, qx = Math.abs(dx) - (this.hx - r), qz = Math.abs(dz) - (this.hz - r);
+      sd = r - (Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0));
+      if (qx > qz) { nx = Math.sign(dx) || 1; nz = 0; } else { nx = 0; nz = Math.sign(dz) || 1; }
+      return { sd, nx, nz };
+    }
     if (this.octApothem > 0) {
       const ang = Math.atan2(dz, dx), P8 = Math.PI / 8, P4 = Math.PI / 4;
       const a = (((ang + P8) % P4) + P4) % P4 - P8, fa = ang - a;
@@ -271,7 +292,7 @@ export class BasinSim {
     return { sd, nx, nz };
   }
   /** m → uv 길이 */
-  len(m) { return m / (2 * this.radius); }
+  len(m) { return m / (2 * this.hx); }
 
   // ---------------------------------------------------------------- 넣기 (uv 좌표 · uv/초)
   addVel(u, v, r, vx, vy) { this._queues.vel.push([u, v, r, 0, vx * this.vel.size, vy * this.vel.size, 0, 0]); }

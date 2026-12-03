@@ -20,7 +20,7 @@ const WATER_FRAG = /* glsl */`
 precision highp float;
 uniform sampler2D uWave, uDye;
 uniform vec2 uWaveT;
-uniform vec3 uC; uniform float uR;
+uniform vec3 uC; uniform float uR; uniform vec2 uHalf; uniform vec3 uRect;   // uHalf: 시뮬레이션이 덮는 반폭 (x, z) · uRect: 직사각 수반 (hx, hz, 모서리 r; hx 0 이면 끔)
 uniform float uTime, uSlope, uMilk, uTintAmt, uMagicAmt, uGlow, uGlitter;
 uniform vec3 uTint, uMagic, uLightDir, uLightCol;
 uniform vec4 uBomb;   // xyz 위치, w 거품 꽃 세기
@@ -75,6 +75,7 @@ float causticNet(vec2 p, float t, float w0, float w1) {
 }
 float sdEdge(vec2 xz) {                 // 물 경계까지 거리 (m, 안쪽 +): 원 · 팔각 · 가운데 구멍 · 벽
   vec2 qq = xz - uC.xz; float ql = length(qq);
+  if (uRect.x > 0.0) { vec2 q = abs(qq) - (uRect.xy - uRect.z); return uRect.z - (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0)); }
   float d;
   if (uOctA > 0.0) { float oa = mod(atan(qq.y, qq.x) + 0.392699, 0.785398) - 0.392699; d = uOctA - ql * cos(oa); }
   else d = uR - ql;
@@ -82,7 +83,7 @@ float sdEdge(vec2 xz) {                 // 물 경계까지 거리 (m, 안쪽 +)
   return min(d, xz.y - uWallZ);
 }
 void main() {
-  vec2 uv = ((vW.xz - uC.xz) / uR + 1.0) * 0.5;
+  vec2 uv = ((vW.xz - uC.xz) / uHalf + 1.0) * 0.5;
   // 경계까지 거리 (m): 원 · 팔각 · 가운데 구멍 · 벽
   float sdE = sdEdge(vW.xz);
   float rr = 1.0 - clamp(sdE / uDepthS, 0.0, 1.0);
@@ -189,7 +190,7 @@ void main() {
     col = mix(col, fc, cov * mix(0.9, 0.65, clamp(band / max(A, 1e-3), 0.0, 1.0)));
     foamCov = cov * mix(0.92, 0.6, clamp(band / max(A, 1e-3), 0.0, 1.0));
     // 기포 결 (은은하게): 얇은 가장자리에서 더 보이고, 두꺼운 가운데는 거의 매끈
-    vec2 fv = clamp(texture2D(uVel, uv).xy / uVelRes * 2.0 * uR, -0.12, 0.12);
+    vec2 fv = clamp(texture2D(uVel, uv).xy / uVelRes * 2.0 * uHalf.x, -0.12, 0.12);
     float ph0 = fract(t * 0.2), wb = abs(1.0 - 2.0 * ph0);
     vec4 fs = mix(foamSample(Pxz - fv * ph0 * 5.0, t), foamSample(Pxz - fv * fract(t * 0.2 + 0.5) * 5.0 + vec2(0.031, 0.017), t), wb);
     vec3 nb = normalize(vec3((fs.r * 2.0 - 1.0) * 1.4, 1.0, (fs.g * 2.0 - 1.0) * 1.4));
@@ -431,11 +432,12 @@ export class BasinWaterFX {
       vertexShader: WATER_VERT, fragmentShader: WATER_FRAG, transparent: true, depthWrite: true,
       uniforms: {
         uWave: { value: null }, uDye: { value: null }, uWaveT: { value: new THREE.Vector2() },
-        uC: { value: sim.center }, uR: { value: sim.radius }, uTime: { value: 0 }, uSlope: { value: 26 },
+        uC: { value: sim.center }, uR: { value: sim.radius }, uHalf: { value: new THREE.Vector2(sim.hx, sim.hz) },
+        uRect: { value: sim.rect ? new THREE.Vector3(sim.hx, sim.hz, sim.rect.r ?? 0.008) : new THREE.Vector3() }, uTime: { value: 0 }, uSlope: { value: 26 },
         uMilk: { value: 0 }, uTintAmt: { value: 0 }, uMagicAmt: { value: 0 }, uGlow: { value: 1 }, uGlitter: { value: 0.6 },
         uTint: { value: this.tint }, uMagic: { value: this.magic }, uLightDir: { value: lightDir }, uLightCol: { value: lightCol },
         uBomb: { value: new THREE.Vector4() }, uBombR: { value: 0.03 }, uFall: { value: new THREE.Vector4(0, -9, 0, 0.03) }, uFoamTex: { value: makeFoamTexture() }, uRimFoam: { value: 0 }, uWallZ: { value: sim.wallZ }, uOctA: { value: sim.octApothem || 0 }, uHoleR: { value: sim.holeR || 0 },
-        uDepthS: { value: sim.octApothem ? (sim.octApothem - (sim.holeR || 0)) * 0.55 : sim.radius }, uVel: { value: null }, uVelRes: { value: 128 },
+        uDepthS: { value: sim.rect ? Math.min(sim.hx, sim.hz) * 0.9 : sim.octApothem ? (sim.octApothem - (sim.holeR || 0)) * 0.55 : sim.radius }, uVel: { value: null }, uVelRes: { value: 128 },
       },
     });
     water.material = this.waterMat; water.renderOrder = 2;
@@ -551,7 +553,7 @@ export class BasinWaterFX {
     }
     // 은은한 빛 알갱이 (늘)
     if (Math.random() < dt * 0.6) {
-      const a = Math.random() * Math.PI * 2, r = Math.random() * sim.radius * 0.85;
+      const a = Math.random() * Math.PI * 2, r = Math.random() * Math.min(sim.hx, sim.hz) * 0.85;
       const col = S.magicAmt > 0.1 ? [this.magic.r, this.magic.g, this.magic.b] : [1, 0.82, 0.5];
       this.sparks.spawn(sim.center.x + Math.cos(a) * r, this.surfaceY + 0.02, sim.center.z - Math.sin(a) * r * 0.9,
         0, 0.03 + Math.random() * 0.04, 0, { color: [col[0] * 0.5, col[1] * 0.45, col[2] * 0.35], size: 0.003 + Math.random() * 0.003, life: 3 + Math.random() * 3, kind: 2 });
