@@ -115,9 +115,9 @@ void main() {
   body = mix(body, uTint, uTintAmt);
   // 번지는 물감
   float den2 = max(max(d2.r, d2.g), d2.b), den1 = max(max(d1.r, d1.g), d1.b);
-  vec3 pc2 = mix(d2.rgb / max(den2, 1e-3), vec3(0.9, 0.88, 0.88), 0.35) * 0.84;
+  vec3 pc2 = mix(d2.rgb / max(den2, 1e-3), vec3(0.9, 0.88, 0.88), 0.25) * 0.86;
   body = mix(body, pc2 * 0.88, (1.0 - exp(-den2 * 1.1)) * 0.8);
-  vec3 pc1 = mix(d1.rgb / max(den1, 1e-3), vec3(0.88, 0.86, 0.86), 0.45) * 0.88;
+  vec3 pc1 = mix(d1.rgb / max(den1, 1e-3), vec3(0.88, 0.86, 0.86), 0.32) * 0.9;
   body = mix(body, pc1, (1.0 - exp(-den1 * 2.0)) * 0.75);
   // 마법 빛 (가운데 금빛 + 배스밤 색 반응)
   body += vec3(1.0, 0.84, 0.52) * uGlow * depth * 0.02;

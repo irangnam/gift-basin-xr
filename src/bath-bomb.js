@@ -15,7 +15,7 @@ export const BOMB_PRESETS = [
   { id: 'gingerbread', name: '진저브레드',     icon: '🍪', shell: '#eda22a', speck: '#8a4a1c', dye: ['#f2a514', '#ffcf3a', '#e07a12'], glitter: '#ffb84a' },
   { id: 'snowflake',   name: '눈꽃',           icon: '❄️', shell: '#eef6f6', speck: '#9fd8ee', dye: ['#2fa8ec', '#e8f6ff', '#7fd4f5', '#1f7fd8'] },
   { id: 'starry',      name: '별밤',           icon: '⭐', shell: '#6f78e6', speck: '#e8e8ff', dye: ['#5a5af0', '#3fa0ff', '#ff6fc8', '#b090ff'], glitter: '#e8ecff' },
-  { id: 'snowman',     name: '눈사람',         icon: '⛄', shell: '#f4f2ec', speck: '#ffffff', dye: ['#2f5cff', '#18c0e0', '#3cd070', '#ffd23a', '#ff4f7a', '#b04fff'] },
+  { id: 'snowman',     name: '눈사람',         icon: '⛄', shell: '#f4f2ec', speck: '#ffffff', dye: ['#1f3cff', '#00b8e8', '#18c43c', '#ffc800', '#ff2a3c', '#ff3aa8', '#9a2aff'], multi: true },   // multi: 여러 색이 한쪽으로 한꺼번에 무지개처럼
 ];
 
 export const BOMB = {
@@ -137,6 +137,7 @@ export class BathBombs {
       dye: preset.dye.map((c) => new THREE.Color(c)), hist: [], wander: new THREE.Vector2(),
       tumble: new THREE.Vector2((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 2),   // 떨어지며 살짝 기우뚱
       glitter: preset.glitter ? new THREE.Color(preset.glitter) : null,
+      multi: !!preset.multi, side: Math.random() * Math.PI * 2,          // multi: 색이 터져 나오는 쪽
     };
     b.avg = b.dye.reduce((a, c) => a.add(c), new THREE.Color(0, 0, 0)).multiplyScalar(1 / b.dye.length);
     this.list.push(b);
@@ -236,24 +237,41 @@ export class BathBombs {
 
       // 물에 풀기: 소용돌이 없이 잔잔하게 바깥으로 번짐. 색은 시간 따라 바뀌어 동심원 띠 → 천천히 일렁여 마블 무늬
       const u = sim.toUv(p.x, p.z, _u), ru = sim.len(r), f = dt * 60;
-      sim.addSwirl(u.x, u.y, ru * 4.0, 0.11 * rate, 0.004 * b.spin);
+      sim.addSwirl(u.x, u.y, ru * 4.0, (b.multi ? 0.025 : 0.11) * rate, 0.004 * b.spin);   // 무지개는 섞이지 않게 덜 돌림
       const band = b.t / 4.5, ci = Math.floor(band) % b.dye.length, cn = (ci + 1) % b.dye.length, w = band % 1;
       const col = _c2.copy(b.dye[ci]).lerp(b.dye[cn], Math.min(1, Math.max(0, (w - 0.7) / 0.3)));
-      const ring = 7;
+      if (b.multi) {
+        // 눈사람: 녹을수록 한쪽 부채꼴이 넓어지며 무지개 색이 나란히 한꺼번에 흘러나옴, 반대쪽은 하얀 거품
+        const fan = 1.8 + 2.2 * Math.min(1, b.t / 14), n = 14, side = b.side + m.rotation.y;
+        const grow = 0.5 + 0.5 * Math.min(1, b.t / 6);
+        for (let k = 0; k < n; k++) {
+          const s01 = k / (n - 1), a = side + (s01 - 0.5) * fan + Math.sin(b.t * 0.6 + k * 1.7) * 0.12;
+          const ci = Math.min(b.dye.length - 1, Math.floor(s01 * b.dye.length));
+          const cc = _c2.copy(b.dye[ci]);
+          const rr = ru * (1.6 + 0.25 * Math.sin(b.t * 0.9 + k));
+          const boost = cc.g > 0.5 && cc.b < 0.4 ? 1.7 : 1.0;           // 노랑 · 초록은 물빛에 묻히기 쉬워 더 진하게
+          const amt = 0.12 * boost * rate * f * grow * (0.7 + 0.3 * Math.sin(b.t * 1.1 + k * 2.3));
+          const pu = u.x + Math.cos(a) * rr, pv = u.y + Math.sin(a) * rr;
+          sim.addDye(pu, pv, ru * 0.45, cc.r * amt, cc.g * amt, cc.b * amt, 0);
+          sim.addVel(pu, pv, ru * 0.5, Math.cos(a) * sim.len(0.025) * rate, Math.sin(a) * sim.len(0.025) * rate);   // 바깥으로 줄줄이 → 색 띠가 안 섞이고 뻗음
+        }
+        sim.addDye(u.x - Math.cos(side) * ru * 1.3, u.y - Math.sin(side) * ru * 1.3, ru * 1.3, 0, 0, 0, 0.03 * rate * f);
+      }
+      const ring = b.multi ? 0 : 7;
       for (let k = 0; k < ring; k++) {
         const a = b.t * 0.12 * b.spin + (k / ring) * Math.PI * 2 + Math.sin(b.t * 0.7 + k) * 0.25;
         const ju = u.x + Math.cos(a) * ru * 1.35, jv = u.y + Math.sin(a) * ru * 1.35;
         const amt = 0.065 * rate * f * (0.6 + 0.4 * Math.sin(b.t * 1.3 + k * 2.1));
         sim.addDye(ju, jv, ru * 0.8, col.r * amt, col.g * amt, col.b * amt, 0);
       }
-      sim.addDye(u.x, u.y, ru * 1.4, 0, 0, 0, 0.022 * rate * f);                 // 하얀 거품 (물에 남아 흐름 따라감)
+      sim.addDye(u.x, u.y, ru * 1.4, 0, 0, 0, (b.multi ? 0.008 : 0.022) * rate * f);   // 하얀 거품 (물에 남아 흐름 따라감)
       // 배스밤이 움직이면 둘레 물을 조금 끌고 감 → 거품은 뒤처져 꼬리처럼 남음 (관성)
       sim.addVel(u.x, u.y, ru * 1.6, sim.len(b.vel.x) * 0.3, sim.len(b.vel.z) * 0.3);
       for (let k = 0; k < 2; k++) {                                              // 보글보글 잔물결
         const a = Math.random() * Math.PI * 2, rr = ru * (1.1 + Math.random() * 0.6);
         sim.addWave(u.x + Math.cos(a) * rr, u.y + Math.sin(a) * rr, 0.006, (Math.random() - 0.3) * 0.0025 * rate);
       }
-      fx.addTint(b.avg, dt * 0.02 * rate);
+      fx.addTint(b.avg, dt * (b.multi ? 0.006 : 0.02) * rate);
       fx.setBomb(p, r, rate);
       fx.agitate(dt * 0.25 * rate);
       fx.pulseMagic(b.avg, 0.2 + 0.3 * rate);
@@ -299,7 +317,7 @@ export class BathBombs {
     const u = sim.toUv(m.position.x, m.position.z, _u), ru = sim.len(BOMB.radius);
     sim.addWave(u.x, u.y, ru * 1.6, -0.05 * Math.min(1.5, speed / 2));
     sim.addSwirl(u.x, u.y, ru * 3, 0.18, 0);
-    const c = b.dye[0]; sim.addDye(u.x, u.y, ru * 1.5, c.r * 0.38, c.g * 0.38, c.b * 0.38, 0.38);
+    const c = b.multi ? b.avg : b.dye[0]; sim.addDye(u.x, u.y, ru * 1.5, c.r * 0.38, c.g * 0.38, c.b * 0.38, 0.38);
     for (let k = 0; k < 14; k++) {
       const a = Math.random() * Math.PI * 2, s = 0.25 + Math.random() * 0.55 * Math.min(1.5, speed / 2);
       fx.bubbles.spawn(m.position.x + Math.cos(a) * 0.02, Y + 0.01, m.position.z + Math.sin(a) * 0.02,
