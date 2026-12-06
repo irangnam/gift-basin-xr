@@ -62,7 +62,7 @@ import { BasinSim } from './src/basin-sim.js?v=60';
 import { BasinWaterFX } from './src/basin-water.js?v=61';
 import { BathBombs, BasinAudio, BOMB_PRESETS, BOMB } from './src/bath-bomb.js?v=65';
 
-const MODEL_V = 6;
+const MODEL_V = 7;
 const qs = new URLSearchParams(location.search);
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 let quality = qs.get('q') || (isQuest ? 'mid' : 'high');
@@ -112,7 +112,11 @@ basin.traverse((o) => {
   if (!o.isMesh) return;
   const m = o.material;
   o.matrixAutoUpdate = false;                   // 움직이지 않음 → 매 프레임 행렬 계산 생략
-  if (m.name === 'M_Vanity_Web') { m.side = THREE.FrontSide; if (m.map) m.map.anisotropy = 4; }
+  if (m.name === 'M_Vanity_Web') {               // 그늘(AO)은 이미 텍스처에 구워 둠 → 실시간 조명 방향 차이를 줄여 면마다 밝기가 튀지 않게
+    m.side = THREE.FrontSide; if (m.map) m.map.anisotropy = 4;
+    m.emissiveMap = m.map; m.emissive = new THREE.Color(0.55, 0.55, 0.55); m.envMapIntensity = 0.3; m.roughness = 0.75;
+    m.color = new THREE.Color(0.55, 0.55, 0.55);
+  }
   if (m.name === 'M_Web_Greens') {               // 가지 카드: 알파 잘라내기 + MSAA 알파 투 커버리지 (가장자리 부드럽게, 정렬 없음)
     m.transparent = false; m.alphaTest = 0.45; m.alphaToCoverage = true; m.depthWrite = true; m.side = THREE.DoubleSide;
   }
