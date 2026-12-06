@@ -62,7 +62,7 @@ import { BasinSim } from './src/basin-sim.js?v=60';
 import { BasinWaterFX } from './src/basin-water.js?v=61';
 import { BathBombs, BasinAudio, BOMB_PRESETS, BOMB } from './src/bath-bomb.js?v=65';
 
-const MODEL_V = 5;
+const MODEL_V = 6;
 const qs = new URLSearchParams(location.search);
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 let quality = qs.get('q') || (isQuest ? 'mid' : 'high');

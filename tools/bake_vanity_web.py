@@ -68,7 +68,7 @@ for m in mats:
     tn = m.node_tree.nodes.new('ShaderNodeTexImage'); m.node_tree.nodes.active = tn; tex_nodes.append(tn)
 # 불꽃 · 유리 · 물은 굽기에서 제외 (AO 그림자는 장식까지 포함)
 for o in sc.objects:
-    if o.type == 'MESH' and (o.name in ('Vanity_Cabinet', 'Vanity_Basin', 'Vanity_Water') or 'Flame' in o.name or 'Glass' in o.name):
+    if o.type == 'MESH' and (o.name in ('Vanity_Cabinet', 'Vanity_Basin', 'Vanity_Water') or 'Flame' in o.name or 'Glass' in o.name or o.name.endswith('_Baked')):   # _Baked: 작업 파일의 이전 굽기 결과 (겹치면 그림자 얼룩)
         o.hide_render = True
 select_only(shell)
 bk = sc.render.bake; bk.use_selected_to_active = False; bk.margin = 10; bk.margin_type = 'EXTEND'
