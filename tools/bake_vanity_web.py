@@ -82,41 +82,27 @@ def bake(kind, img, samples):
     log('baked', kind, '%.0fs' % (time.time() - t))
 I = {}
 I['C'] = newimg('T_Vanity_Web_Color', False); bake('DIFFUSE', I['C'], 16)
-I['N'] = newimg('T_Vanity_Web_Normal', True); bake('NORMAL', I['N'], 4)
-I['R'] = newimg('T_Vanity_Web_Rough', True); bake('ROUGHNESS', I['R'], 4)
+# 로우폴리 스타일: 노멀 · 거칠기 맵 없음 (평면 음영 + 색 한 장) → 텍스처 1장, 퀘스트 VRAM · 대역폭 ↓
 if sc.world: sc.world.light_settings.distance = 0.12
 I['A'] = newimg('T_Vanity_Web_AO', True); bake('AO', I['A'], 96)
 
 import numpy as np
 def px(im):
     a = np.empty(im.size[0] * im.size[1] * 4, np.float32); im.pixels.foreach_get(a); return a.reshape(-1, 4)
-A = px(I['A']); Rg = px(I['R']); C = px(I['C'])
-# 색에 AO 를 살짝 곱해 둠 (퀘스트는 실시간 그림자 · SSAO 없음)
-C[:, :3] *= (0.55 + 0.45 * A[:, :1])
+A = px(I['A']); C = px(I['C'])
+C[:, :3] *= (0.5 + 0.5 * A[:, :1])          # AO 를 색에 구워 넣음 (실시간 그림자 없음)
 col = newimg('T_Vanity_Web_ColorAO', False); col.pixels.foreach_set(C.ravel()); col.update()
 col.filepath_raw = TEXD + col.name + '.png'; col.file_format = 'PNG'; col.save()
-O = np.stack([A[:, 0], Rg[:, 0], np.zeros(len(A), np.float32), np.ones(len(A), np.float32)], 1)
-orm = newimg('T_Vanity_Web_ORM', True); orm.pixels.foreach_set(O.ravel()); orm.update()
-del A, Rg, C, O
-web = {}
-for key, im, nc in (('C', col, False), ('N', I['N'], True), ('O', orm, True)):
-    w = im.copy(); w.name = im.name + '_2k'; w.scale(WEB_RES, WEB_RES)
-    w.filepath_raw = TEXD + w.name + '.png'; w.file_format = 'PNG'; w.save()
-    if nc: w.colorspace_settings.name = 'Non-Color'
-    web[key] = w
+del A, C
+w = col.copy(); w.name = col.name + '_2k'; w.scale(WEB_RES, WEB_RES)
+w.filepath_raw = TEXD + w.name + '.png'; w.file_format = 'PNG'; w.save()
 log('atlas saved')
 m = bpy.data.materials.new('M_Vanity_Web'); m.use_nodes = True; nt = m.node_tree; nt.nodes.clear()
 out = nt.nodes.new('ShaderNodeOutputMaterial'); b = nt.nodes.new('ShaderNodeBsdfPrincipled'); nt.links.new(b.outputs[0], out.inputs[0])
-tc = nt.nodes.new('ShaderNodeTexImage'); tc.image = web['C']; nt.links.new(tc.outputs[0], b.inputs['Base Color'])
-tnn = nt.nodes.new('ShaderNodeTexImage'); tnn.image = web['N']; nm = nt.nodes.new('ShaderNodeNormalMap')
-nt.links.new(tnn.outputs[0], nm.inputs['Color']); nt.links.new(nm.outputs[0], b.inputs['Normal'])
-to = nt.nodes.new('ShaderNodeTexImage'); to.image = web['O']; sp = nt.nodes.new('ShaderNodeSeparateColor')
-nt.links.new(to.outputs[0], sp.inputs[0]); nt.links.new(sp.outputs['Green'], b.inputs['Roughness']); nt.links.new(sp.outputs['Blue'], b.inputs['Metallic'])
-g = bpy.data.node_groups.get('glTF Material Output') or bpy.data.node_groups.new('glTF Material Output', 'ShaderNodeTree')
-if not g.interface.items_tree: g.interface.new_socket('Occlusion', in_out='INPUT', socket_type='NodeSocketFloat')
-gn = nt.nodes.new('ShaderNodeGroup'); gn.node_tree = g; nt.links.new(sp.outputs['Red'], gn.inputs['Occlusion'])
+tc = nt.nodes.new('ShaderNodeTexImage'); tc.image = w; nt.links.new(tc.outputs[0], b.inputs['Base Color'])
+b.inputs['Roughness'].default_value = 0.6
 me.materials.clear(); me.materials.append(m)
-for p in me.polygons: p.material_index = 0
+for p in me.polygons: p.material_index = 0; p.use_smooth = False
 me.uv_layers.remove(me.uv_layers[RUV]); me.uv_layers[0].active = True; me.uv_layers[0].active_render = True
 for tn, mm in zip(tex_nodes, mats): mm.node_tree.nodes.remove(tn)
 
@@ -138,13 +124,11 @@ def vcmat(name, rough, metal=0.0, emit=0.0, alpha=1.0, tex=None):
         nt.links.new(vc.outputs['Color'], b.inputs['Emission Color']); b.inputs['Emission Strength'].default_value = emit
     if alpha < 1: b.inputs['Alpha'].default_value = alpha; m.surface_render_method = 'BLENDED'
     return m
-GROUPS = {
-    'Web_DecorMatte': (vcmat('M_Web_Matte', 0.55), {'Decor_Eucalyptus': 0.45, 'Decor_GarlandPoinsettia': 0.35, 'Decor_Ivy': 0.4,
-                                                    'Decor_Tapers': 1.0, 'Props_Candles': 0.5, 'Props_SnowGlobe_Inside': 0.5}),
-    'Web_DecorGloss': (vcmat('M_Web_Gloss', 0.22), {'Decor_Berries': 0.4, 'Props_SnowGlobe_Base': 0.35}),
-    'Web_Greens':     (vcmat('M_Web_Greens', 0.6, tex=bpy.data.images['T_Xmas_Greens.png']), {'Decor_Greenery': 1.0}),
+GROUPS = {   # 로우폴리 버전: 식물 장식 없음, 소품은 작업 파일에서 이미 줄여 둠
+    'Web_DecorMatte': (vcmat('M_Web_Matte', 0.6), {'Decor_Tapers': 1.0, 'Props_Candles': 1.0, 'Props_SnowGlobe_Inside': 1.0}),
+    'Web_DecorGloss': (vcmat('M_Web_Gloss', 0.3), {'Props_SnowGlobe_Base': 1.0}),
     'Web_Flames':     (vcmat('M_Web_Flame', 0.5, emit=4.0), {'Decor_TaperFlames': 1.0, 'Props_CandleFlames': 1.0}),
-    'Web_Glass':      (vcmat('M_Web_Glass', 0.04, alpha=0.2), {'Props_SnowGlobe_Glass': 0.35}),
+    'Web_Glass':      (vcmat('M_Web_Glass', 0.04, alpha=0.2), {'Props_SnowGlobe_Glass': 1.0}),
 }
 before = after = 0
 for gname, (mat, parts) in GROUPS.items():
@@ -174,6 +158,7 @@ for gname, (mat, parts) in GROUPS.items():
         me.materials.clear(); me.materials.append(mat)
         if 'Col' not in me.color_attributes: me.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
         objs.append(o)
+    if not objs: continue
     select_only(objs[0])
     for o in objs: o.select_set(True)
     bpy.ops.object.join()

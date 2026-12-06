@@ -62,7 +62,7 @@ import { BasinSim } from './src/basin-sim.js?v=60';
 import { BasinWaterFX } from './src/basin-water.js?v=61';
 import { BathBombs, BasinAudio, BOMB_PRESETS, BOMB } from './src/bath-bomb.js?v=65';
 
-const MODEL_V = 2;
+const MODEL_V = 3;
 const qs = new URLSearchParams(location.search);
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 let quality = qs.get('q') || (isQuest ? 'mid' : 'high');
@@ -87,9 +87,9 @@ scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.35;
 
 const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.01, 30);
-camera.position.set(0.3, 1.45, 0.5);
+camera.position.set(0.45, 1.75, 0.6);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0.88, -0.55); controls.enableDamping = true; controls.minDistance = 0.3; controls.maxDistance = 4;
+controls.target.set(0, 1.03, -0.55); controls.enableDamping = true; controls.minDistance = 0.3; controls.maxDistance = 4;
 controls.update();
 
 scene.add(new THREE.HemisphereLight(0xfff0e2, 0x3a2418, 0.95));
