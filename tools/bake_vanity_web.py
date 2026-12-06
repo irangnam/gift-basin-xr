@@ -51,7 +51,7 @@ tile_idx = {i for i, m in enumerate(mats) if 'Tile' in m.name}
 uvd = me.uv_layers['UVMap'].data
 for p in me.polygons:
     if p.material_index in tile_idx:
-        for li in p.loop_indices: uvd[li].uv = uvd[li].uv * 1.7
+        for li in p.loop_indices: uvd[li].uv = uvd[li].uv * 2.4
 bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
 bpy.ops.uv.pack_islands(margin=0.004, rotate=True, shape_method='CONCAVE')
 bpy.ops.object.mode_set(mode='OBJECT')
